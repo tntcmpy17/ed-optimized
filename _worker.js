@@ -1956,6 +1956,7 @@ const getSub = async (request, url, uuid) => {
 };
 export default {
     async fetch(request, env) {
+        try {
         await ensureInitialized(env);
         if (request.method === 'POST' && request.headers.get('content-type') === 'application/grpc-web') return handleXwebPost(request);
         if (request.headers.get('Upgrade') === 'websocket') {
@@ -1983,5 +1984,8 @@ export default {
             return new Response(html, {headers: {'Content-Type': 'text/html; charset=UTF-8'}});
         }
         return errorResponse();
+        } catch (e) {
+            return new Response('ERR ' + ((e && (e.stack || e.message)) || String(e)), {status: 500, headers: {'Content-Type': 'text/plain; charset=utf-8'}});
+        }
     }
 };
