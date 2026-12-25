@@ -68,75 +68,7 @@ const cachedDnsResolve = async (hostname, recordType) => {
 };
 const finallyProxyHost = 'proxy.zjcloud.us.ci';//兜底proxyip
 // 订阅和面板使用的优选ip地址，可支持ip:port#name格式
-const ipListAll = ["[2a06:98c1:3106:fbc::f600]:443#CFv6-新加坡SIN-14.06MB/s-142ms", "[2a06:98c1:310a:c2a5::8ac4]:443#CFv6-新加坡SIN-14.03MB/s-95ms", "52.69.67.3:443#CF-日本东京NRT-13.24MB/s-104ms", "54.168.245.61:443#CF-日本东京NRT-12.56MB/s-159ms", "125.31.3.135:443#CF-中国香港HKG-13.24MB/s-150ms", "43.198.87.58:443#CF-中国香港HKG-7.28MB/s-199ms", "54.180.158.138:443#CF-韩国首尔ICN-7.90MB/s-125ms", "54.180.151.15:443#CF-韩国首尔ICN-6.11MB/s-143ms", "104.19.102.160:443#CF-美国圣何塞SJC-4.72MB/s-243ms", "104.21.44.138:443#CF-荷兰阿姆斯特丹AMS-2.11MB/s-276ms"];
-
-// ---------------------------------------------------------------------------------
-// 优选 IP 动态源（cfst-pages，每 10 分钟更新）：运行时拉取 data.json，每个地区取最快的 2 个
-// 拉取失败时回退到上面的静态 ipListAll 快照
-const cfstDataUrl = 'https://yyyyy114514.github.io/cfst-pages/data.json';
-const cfstTopPerRegion = 2;
-const cfstCacheTtl = 10 * 60 * 1000;
-let cfstIpCache = null, cfstIpExpires = 0, cfstIpPromise = null;
-const cfstEntry = (item) => {
-    if (item && typeof item.edgetunnel_line === 'string' && item.edgetunnel_line.trim()) return item.edgetunnel_line.trim();
-    const ip = String((item && item.ip) || '').trim();
-    if (!ip) return '';
-    const host = ip.includes(':') ? `[${ip}]` : ip;
-    const port = (item && item.port) || 443;
-    const region = (item && (item.region || item.colo)) || '';
-    const parts = ['CF'];
-    if (region) parts.push(region);
-    if (item && item.speed != null) parts.push(`${item.speed}MB/s`);
-    if (item && item.latency != null) parts.push(`${Math.round(item.latency)}ms`);
-    return `${host}:${port}#${parts.join('-')}`;
-};
-const pickTopPerRegion = (data) => {
-    const latest = Array.isArray(data && data.latest) ? data.latest : [];
-    const groups = new Map();
-    for (const item of latest) {
-        const key = (item && (item.colo || item.region)) || '';
-        if (!key) continue;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(item);
-    }
-    const picked = [];
-    for (const items of groups.values()) {
-        items.sort((a, b) => (Number(b.speed) || 0) - (Number(a.speed) || 0));
-        picked.push(...items.slice(0, cfstTopPerRegion));
-    }
-    return picked.map(cfstEntry).filter(Boolean);
-};
-const getIpList = async () => {
-    const now = Date.now();
-    if (cfstIpCache && now < cfstIpExpires) return cfstIpCache;
-    if (cfstIpPromise) return cfstIpPromise;
-    cfstIpPromise = (async () => {
-        try {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 5000);
-            try {
-                const response = await fetch(cfstDataUrl, {signal: controller.signal, headers: {'User-Agent': 'Mozilla/5.0'}});
-                if (!response.ok) throw new Error(`http ${response.status}`);
-                const list = pickTopPerRegion(await response.json());
-                if (list.length) {
-                    cfstIpCache = list;
-                    cfstIpExpires = Date.now() + cfstCacheTtl;
-                    return list;
-                }
-            } finally {
-                clearTimeout(timer);
-            }
-        } catch {}
-        cfstIpExpires = Date.now() + 60 * 1000;
-        return cfstIpCache || ipListAll;
-    })();
-    try {
-        return await cfstIpPromise;
-    } finally {
-        cfstIpPromise = null;
-    }
-};
-
+const ipListAll = ["172.64.154.125", "104.18.39.123", "172.64.145.18", "104.18.42.218", "104.18.33.131", "172.64.145.38", "172.64.145.202", "104.18.42.151"];
 let currentColo = null, currentColoExpires = 0;
 const getCurrentColo = async () => {
     if (Date.now() < currentColoExpires) return currentColo || '';
@@ -1903,12 +1835,11 @@ const getSub = async (request, url, uuid) => {
     const hasECH = url.searchParams.get('ech') === '1';
     const hasWsNoTLS = url.searchParams.get('wstls') === '0' || url.searchParams.get('wsnotls') === '1';
     const encPath = encodeURIComponent(proxyPath);
-    const ipList = await getIpList();
     const parts = [];
     const processTemplate = (index, defaultPort = 443) => {
         if (cachedTemplates[index]) {
             const tmpl = cachedTemplates[index].replaceAll("{{HOST}}", host).replaceAll("{{PATH}}", encPath);
-            ipList.forEach(entry => {
+            ipListAll.forEach(entry => {
                 const node = parseSubNode(entry, defaultPort);
                 if (!node) return;
                 parts.push(tmpl.replaceAll("{{IP}}", node.ip).replaceAll("{{port}}", node.port).replaceAll("{{name}}", node.name));
@@ -1956,7 +1887,6 @@ const getSub = async (request, url, uuid) => {
 };
 export default {
     async fetch(request, env) {
-        try {
         await ensureInitialized(env);
         if (request.method === 'POST' && request.headers.get('content-type') === 'application/grpc-web') return handleXwebPost(request);
         if (request.headers.get('Upgrade') === 'websocket') {
@@ -1978,14 +1908,10 @@ export default {
         if (url.pathname === `/${uuid}` || url.pathname === `/${password}`) {
             let html = await getPanelHtml();
             if (!html) return errorResponse();
-            const ipList = await getIpList();
-            const map = {UUID: uuid, PASS: password, HTTPPASS: `${user}:${pass}`, SSPASS: sspass, IPLIST: JSON.stringify(ipList), ECHDNS: encodeURIComponent(sharedEchDns)};
+            const map = {UUID: uuid, PASS: password, HTTPPASS: `${user}:${pass}`, SSPASS: sspass, IPLIST: JSON.stringify(ipListAll), ECHDNS: encodeURIComponent(sharedEchDns)};
             html = html.replace(/{{(UUID|PASS|HTTPPASS|SSPASS|IPLIST|ECHDNS)}}/g, (_, k) => map[k]);
             return new Response(html, {headers: {'Content-Type': 'text/html; charset=UTF-8'}});
         }
         return errorResponse();
-        } catch (e) {
-            return new Response('ERR ' + ((e && (e.stack || e.message)) || String(e)), {status: 500, headers: {'Content-Type': 'text/plain; charset=utf-8'}});
-        }
     }
 };
